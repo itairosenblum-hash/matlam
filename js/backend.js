@@ -43,6 +43,11 @@ const store = {
           try { window.dispatchEvent(new Event("matlam:synced")); } catch (_) {}
         }
         if (this.synced) { this.servedStale = false; this.gaveUp = false; }
+        // live update: someone else changed the data while the page is open.
+        // Our own writes are skipped — the code that wrote already reloads the page.
+        if (this.synced && wasSynced && changed && !this._ownWriting()) {
+          try { window.dispatchEvent(new Event("matlam:changed")); } catch (_) {}
+        }
       }, err => {
         console.error("sheets listener", err);
         this.unsub = null;
@@ -52,6 +57,8 @@ const store = {
     return this.ready;
   },
   _waiters: [],
+  _pendingWrites: 0, _ownUntil: 0,
+  _ownWriting() { return this._pendingWrites > 0 || Date.now() < this._ownUntil; },
   _notify() { this._waiters = this._waiters.filter(w => !w()); },
   // resolve once the live mirror contains the given revisions (null = deleted), or after a timeout
   waitFor(writes, ms = 5000) {
@@ -145,6 +152,7 @@ async function doLogin(p) {
 }
 
 async function remote(params) {
+  store._pendingWrites++;
   try {
     const r = await fnApi(params);
     const data = r.data;
@@ -154,6 +162,9 @@ async function remote(params) {
     console.error(e);
     if (e.code === "functions/unauthenticated") return { success: false, error: "אין הרשאה", code: 401 };
     return { success: false, error: e.message || "שגיאת שרת" };
+  } finally {
+    store._pendingWrites--;
+    store._ownUntil = Date.now() + 2500;
   }
 }
 
