@@ -10,17 +10,39 @@ import { collection, onSnapshot, getDocs, query, orderBy, limit }
 
 const store = {
   docs: new Map(), cache: new Map(), audit: null, ready: null, unsub: null,
+  // synced = the mirror reflects the server (not just the device's offline copy).
+  // With the persistent local cache, the first snapshot after opening / resuming the
+  // app comes from IndexedDB and may be hours old — reads wait for the server copy.
+  synced: false, _syncWaiters: [],
   start() {
     if (this.unsub) return this.ready;
+    this.synced = false; this.gaveUp = false;
     this.ready = new Promise((resolve, reject) => {
       let first = true;
-      this.unsub = onSnapshot(collection(db, "sheets"), snap => {
+      this.unsub = onSnapshot(collection(db, "sheets"), { includeMetadataChanges: true }, snap => {
+        let changed = false;
         snap.docChanges().forEach(ch => {
-          if (ch.type === "removed") this.docs.delete(ch.doc.id);
-          else { const d = ch.doc.data(); this.docs.set(ch.doc.id, { rows: d.rows || [], rev: d.rev || 0, sid: d.sid || 0 }); }
+          if (ch.type === "removed") { this.docs.delete(ch.doc.id); changed = true; }
+          else {
+            const d = ch.doc.data(), prev = this.docs.get(ch.doc.id);
+            // every server write bumps rev; a same-rev event is metadata only (keeps the parsed-rows cache)
+            if (!prev || prev.rev !== (d.rev || 0)) {
+              changed = true;
+              this.docs.set(ch.doc.id, { rows: d.rows || [], rev: d.rev || 0, sid: d.sid || 0 });
+            }
+          }
         });
+        const wasSynced = this.synced;
+        this.synced = !snap.metadata.fromCache;
         if (first) { first = false; resolve(); }
         this._notify();
+        if (this.synced) { this._syncWaiters.splice(0).forEach(f => f()); }
+        // the server copy arrived and differs from what the page may have shown — tell the UI
+        if (this.synced && !wasSynced && changed && this.servedStale) {
+          this.servedStale = false;
+          try { window.dispatchEvent(new Event("matlam:synced")); } catch (_) {}
+        }
+        if (this.synced) { this.servedStale = false; this.gaveUp = false; }
       }, err => {
         console.error("sheets listener", err);
         this.unsub = null;
@@ -43,7 +65,27 @@ const store = {
       this._waiters.push(() => { if (ok()) { clearTimeout(t); res(); return true; } return false; });
     });
   },
-  stop() { this.unsub && this.unsub(); this.unsub = null; this.docs.clear(); this.cache.clear(); this.audit = null; this.auditAt = 0; this.ready = null; },
+  stop() { this.unsub && this.unsub(); this.unsub = null; this.docs.clear(); this.cache.clear(); this.audit = null; this.auditAt = 0; this.ready = null; this.synced = false; },
+  // resolve once the mirror is in sync with the server, or after ms (offline → device copy)
+  waitSynced(ms = 5000) {
+    if (this.synced) return Promise.resolve(true);
+    // offline / weak signal: after one timeout, serve the device copy right away until
+    // the server answers (the "matlam:synced" event then redraws the page)
+    if (this.gaveUp || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      this.servedStale = true; return Promise.resolve(false);
+    }
+    return new Promise(res => {
+      const t = setTimeout(() => { this.servedStale = true; this.gaveUp = true; res(false); }, ms);
+      this._syncWaiters.push(() => { clearTimeout(t); res(true); });
+    });
+  },
+  // re-open the listener (after the app was in the background) so the next reads
+  // are guaranteed to come from the server, not a connection that died while asleep
+  restart() {
+    if (!this.unsub) return this.ready;
+    this.unsub(); this.unsub = null; this.ready = null;
+    return this.start();
+  },
   rows(name) {
     const d = this.docs.get(name);
     if (!d) return null;
@@ -129,6 +171,7 @@ export async function call(params) {
   if (!auth.currentUser) return { success: false, error: "אין הרשאה", code: 401 };
   try { await store.start(); } catch (e) { return { success: false, error: "אין הרשאה", code: 401 }; }
   if (SERVER_READ_ACTIONS.includes(a)) {
+    await store.waitSynced();
     if (a === "getAuditLog" || a === "getAdminDashboard") {
       const n = a === "getAdminDashboard" ? 5 : Math.min(parseInt(params.limit) || 300, 1000);
       try { await store.loadAudit(n); } catch (_) {}
@@ -139,6 +182,10 @@ export async function call(params) {
 }
 
 window.__fbCallImpl = call;
+// drop the short-lived audit cache so the next read re-queries Firestore
+window.__fbInvalidate = () => { store.auditAt = 0; };
+// after the app was in the background: re-open the live listener before re-reading
+window.__fbResume = () => { if (auth.currentUser) return store.restart().catch(() => {}); };
 window.__fbSignOut = () => signOut(auth).catch(() => {});
 // wake the server before a heavy action (generate / reset) — at most every 4 minutes
 let lastWarm = 0;

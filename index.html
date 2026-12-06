@@ -13,7 +13,7 @@ window.__fbCall = function (p) {
 };
 </script>
 <script src="js/server.js?v=1795523287366"></script>
-<script type="module" src="js/backend.js"></script>
+<script type="module" src="js/backend.js?v=1796567559397"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="https://itairosenblum-hash.github.io/matlam/SemelMatzad_Color.svg.png">
 <link rel="apple-touch-icon" href="https://itairosenblum-hash.github.io/matlam/SemelMatzad_Color.svg.png">
@@ -1978,7 +1978,7 @@ body.login-mode #version-footer a,body.login-mode #version-update-hint{pointer-e
 </div>
 
 <div id="version-footer" style="text-align:center;padding:14px 10px 18px;font-size:11px;color:var(--text3,#8b949e);direction:ltr">
-  מטל"מ · גרסה <span id="version-stamp">v2 24/11/2026 14:28</span><span id="version-update-hint"></span>
+  מטל"מ · גרסה <span id="version-stamp">v2 06/12/2026 16:32</span><span id="version-update-hint"></span>
 </div>
 
 <div class="loading-overlay" id="loading">
@@ -1991,8 +1991,8 @@ body.login-mode #version-footer a,body.login-mode #version-update-hint{pointer-e
 // VERSION CHECK — אוטומטי לפי SHA של GitHub
 // =====================================================
 // Build stamp — updated automatically on every push
-const BUILD_STAMP = 'v2 24/11/2026 14:28';
-const BUILD_EPOCH = 1795523287366; // ms — when this exact file was pushed
+const BUILD_STAMP = 'v2 06/12/2026 16:32';
+const BUILD_EPOCH = 1796567559397; // ms — when this exact file was pushed
 
 (function() {
   // בדוק גרסה ברקע מול GitHub
@@ -2219,6 +2219,35 @@ function clearApiCache() {
   // Reads already in flight were started before this write — don't let a later
   // caller latch onto their (now stale) pending promise.
   Object.keys(_inFlight).forEach(k => delete _inFlight[k]);
+}
+
+// Drops EVERY client-side read cache (results, admin dashboard, duty history,
+// audit). Reads run on the live Firestore mirror, so the next load is fresh and fast.
+function invalidateAllCaches() {
+  clearApiCache();
+  _adminDash = null; _adminDashTs = 0;
+  Object.keys(_historyCache).forEach(k => delete _historyCache[k]);
+  try { window.__fbInvalidate && window.__fbInvalidate(); } catch (_) {}
+}
+
+// Unsaved edits that a background reload must not wipe (it still runs on the next tab entry).
+let _myConstraintSnap = null;
+function _myConstraintState() {
+  const n = document.getElementById('constraint-notes');
+  return JSON.stringify([constraintData, n ? n.value : '']);
+}
+function _snapMyConstraints() { try { _myConstraintSnap = _myConstraintState(); } catch (_) { _myConstraintSnap = null; } }
+function hasUnsavedEdits() {
+  try {
+    if (document.querySelector('.modal-overlay.open')) return true;
+    if (currentTab === 'constraints' && _myConstraintSnap && _myConstraintState() !== _myConstraintSnap) return true;
+    if (currentTab === 'admin-constraints' && window._constraintEditState &&
+        Object.values(window._constraintEditState).some(s => s && s.dirty)) return true;
+    if (currentTab === 'admin-prep' && typeof _prep !== 'undefined' && _prep.dirty) return true;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('.tab-content:not(.hidden)')) return true;
+  } catch (_) {}
+  return false;
 }
 
 function showSetupNeeded() {
@@ -2820,7 +2849,9 @@ function switchTab(id) {
   const bnavBtn = document.getElementById('bnav-'+id);
   if (bnavBtn) bnavBtn.classList.add('active');
 
-  // Load data for tab
+  // Load data for tab — always fresh: entering a page never shows cached data.
+  // (Skipped during initApp, which has just loaded everything itself.)
+  if (!_initAppLoading) invalidateAllCaches();
   const loader = TAB_LOADERS[id];
   if (loader) loader(false);
 }
@@ -2841,7 +2872,7 @@ async function refreshCurrentTab(bypassServerCache) {
   if (bypassServerCache) _serverBypassUntil = Date.now() + 20000;
   const btn = null; // spinner is handled by manualRefresh
   try {
-    clearApiCache();
+    invalidateAllCaches();
     const loader = TAB_LOADERS[currentTab];
     if (loader) await loader(true);
   } catch (e) {
@@ -2882,18 +2913,32 @@ function showRefreshToast() {
   t._h = setTimeout(() => { t.style.opacity = '0'; }, 1500);
 }
 
-// Auto-refresh on return to the app. The PWA case: the phone is locked with
-// Matlam open for hours, then reopened — without this the user is looking at
-// yesterday's data with no visible clue. Only fires after a real absence, so
-// flicking to another app for a few seconds costs nothing.
+// Auto-refresh on return to the app (switching apps, locking the phone, another
+// browser tab, back/forward). Every return re-reads the open page; after a longer
+// absence the live Firestore listener is re-opened first, because a phone that slept
+// may hold a dead connection and an old offline copy. A reload that would wipe
+// unsaved edits (open modal, half-filled constraints) is skipped — the next tab
+// entry or 🔄 still loads fresh data.
 (function initVisibilityRefresh(){
   let hiddenAt = 0;
-  const AWAY_MS = 60000; // 1 minute
+  const RESUME_MS = 20000; // away this long → re-open the live listener before reading
+  async function onReturn(awayMs) {
+    if (!currentUser || !token) return;
+    if (awayMs >= RESUME_MS && window.__fbResume) { try { await window.__fbResume(); } catch (_) {} }
+    if (hasUnsavedEdits()) { invalidateAllCaches(); return; }
+    refreshCurrentTab();
+    try { if (typeof checkNotifications === 'function') checkNotifications(); } catch (_) {}
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (hiddenAt && Date.now() - hiddenAt > AWAY_MS) refreshCurrentTab();
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
+    if (away > 1500) onReturn(away);
   });
+  // page restored from the back/forward cache (iOS Safari, Android back button)
+  window.addEventListener('pageshow', e => { if (e.persisted) onReturn(RESUME_MS); });
+  // the server copy arrived after the page was drawn from the device's offline copy
+  window.addEventListener('matlam:synced', () => { if (!hasUnsavedEdits()) refreshCurrentTab(); else invalidateAllCaches(); });
 })();
 
 (function initFoldSwitch(){
@@ -3108,6 +3153,7 @@ async function loadConstraints() {
   }
   if (!res.success) constraintAvRest = false;
   renderConstraintGrid(year, mon, days);
+  _snapMyConstraints();
   applyAvRestMode(res.avCycle);
   if (constraintAvRest) return;
   // "לא מבצע החודש" button — only for משרת אב (activity 0.5)
@@ -3283,7 +3329,7 @@ async function saveConstraints() {
   showLoading(true);
   const res = await api({action:'saveConstraints', month, constraints: constraintData, notes, viewAs: currentUser.username}); // V/X/P/'' array
   showLoading(false);
-  if (res.success) clearMyConstraintBadge(month);
+  if (res.success) { clearMyConstraintBadge(month); _snapMyConstraints(); }
   if (res.success && (res.xOverPin || []).length) {
     constraintPinnedOrig = constraintData.map(c => c === 'P');
     showAlert('constraint-alert', '✓ האילוצים נשמרו. 📌 הנעץ ביום ' + res.xOverPin.join(', ') + ' הוסר והמנהל קיבל התראה.', 'success');
