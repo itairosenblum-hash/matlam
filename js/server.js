@@ -229,6 +229,7 @@ function routeInner(req) {
   if (action === 'sendScheduleEmails') return withAudit(user, 'שליחת לוח במייל', String(req.month||''), actionSendScheduleEmails(req));
 
   if (action === 'reApplySwap') return withAudit(user, 'ביצוע חוזר של החלפה', String(req.id||''), actionReApplySwap(req));
+  if (action === 'undoSwap') return withAudit(user, 'ביטול החלפה שאושרה', String(req.id||''), actionUndoSwap(req));
   if (action === 'fixV2Score') return withAudit(user, 'תיקון ניקוד', String(req.month||'') + ' ' + String(req.name||'') + (auditFields({'ניקוד':req.score!==undefined?('+'+req.score):undefined, 'סוג':req.dutyType}) ? ' | ' + auditFields({'ניקוד':req.score!==undefined?('+'+req.score):undefined, 'סוג':req.dutyType}) : ''), actionFixV2Score(req));
   if (action === 'adjustScore') return withAudit(user, (Number(req.score) > 0 ? '➕ תגמול ניקוד' : '➖ קנס ניקוד'), String(req.personName||'') + ' | ' + auditFields({'ניקוד': req.score!==undefined?((Number(req.score)>0?'+':'')+req.score):undefined, 'סיבה': req.reason}), actionAdjustScore(req));
   if (action === 'resetScoreToAverage') { var _rsa = actionResetScoreToAverage(req); return withAudit(user, '⚖️ איפוס ניקוד לממוצע', String(req.personName||'') + (_rsa && _rsa.success && _rsa.delta ? ' | ' + auditFields({'היה': _rsa.current, 'עכשיו': _rsa.target, 'ממוצע': _rsa.average, 'שינוי': (_rsa.delta>0?'+':'')+_rsa.delta, 'סיבה': req.reason}) : ''), _rsa); }
@@ -3619,6 +3620,49 @@ function actionReApplySwap(req) {
     );
     if (result.success) sheet.getRange(i+1,8).setValue('approved');
     return result;
+  }
+  return {success:false, error:'לא נמצא'};
+}
+
+// Undo an approved swap: put both tornim back in their original slots (scores
+// follow via executeSwap), mark the request 'cancelled' and notify both sides.
+// The request row is kept (unlike deleteSwap) so the history stays visible.
+function actionUndoSwap(req) {
+  const {id} = req;
+  const sheet = getSwapsSheet();
+  const rows  = sheet.getDataRange().getValues();
+  var TZu = SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone();
+  function nd(v) {
+    if (!v) return '';
+    if (Object.prototype.toString.call(v) === '[object Date]') return Utilities.formatDate(v, TZu, 'dd/MM/yyyy');
+    var s = String(v).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { var p = s.split('-'); return p[2] + '/' + p[1] + '/' + p[0]; }
+    return s;
+  }
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() !== String(id).trim()) continue;
+    var cur = String(rows[i][7] || '').trim();
+    if (cur === 'cancelled') return {success:false, error:'ההחלפה כבר בוטלה'};
+    if (cur !== 'approved') return {success:false, error:'ניתן לבטל רק החלפה שאושרה (כאן: ' + cur + ')'};
+    var ci = {};
+    try { ci = JSON.parse(String(rows[i][9] || '{}')); } catch(e) {}
+    var uMonth = Object.prototype.toString.call(rows[i][1]) === '[object Date]'
+      ? Utilities.formatDate(rows[i][1], TZu, 'yyyyMM') : String(rows[i][1]).trim();
+    var fromName = String(rows[i][3]).trim(), withWho = String(rows[i][4]).trim();
+    var myD = rows[i][2], thD = rows[i][5] || rows[i][2];
+    // Reverse roles: on my date withWho now sits in my slot → give it back to fromName;
+    // on their date fromName sits in withWho's slot → give it back to withWho.
+    var result = executeSwap(uMonth, myD, withWho, fromName, thD,
+      ci.myCol || 0, ci.theirCol || 0, swapTheirMonth_(rows[i]));
+    if (!result.success) return {success:false, error:'לא ניתן להחזיר את השיבוץ: ' + result.error};
+    sheet.getRange(i+1, 8).setValue('cancelled');
+    var dates = nd(myD) + ' ⇄ ' + nd(thD);
+    addSwapNotification(fromName, '↩️ המנהל ביטל את ההחלפה עם ' + withWho + ' (' + dates + '). השיבוץ חזר למצבו המקורי.');
+    addSwapNotification(withWho,  '↩️ המנהל ביטל את ההחלפה עם ' + fromName + ' (' + dates + '). השיבוץ חזר למצבו המקורי.');
+    var already = /כבר מופיעה/.test(String(result.message || ''));
+    return {success:true, message: already
+      ? 'הלוח כבר היה במצב המקורי — הבקשה סומנה כמבוטלת'
+      : 'ההחלפה בוטלה: ' + fromName + ' חזר ל-' + nd(myD) + ', ' + withWho + ' חזר ל-' + nd(thD)};
   }
   return {success:false, error:'לא נמצא'};
 }
