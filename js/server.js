@@ -5669,11 +5669,7 @@ function actionGenerateScheduleV2(req) {
   if(noReserve.length) msg += '\n⚠️ ימים ללא עתודה מלאה: ' + noReserve.join(', ');
   if(relaxNotes.length) msg += '\n⚠️ הקלות שהופעלו:\n• ' + relaxNotes.join('\n• ');
   if(pinnedNotes.length) msg += '\n📌 קיבועים ידניים:\n• ' + pinnedNotes.join('\n• ');
-  // Report only surprising exclusions (service ended); inactive/viewer accounts are expected
-  var exList = Object.keys(excludedNames).filter(function(n){return excludedNames[n] === 'סיים שירות';});
-  if(exList.length) msg += '\nℹ️ סיימו שירות ולא שובצו: ' + exList.join(', ');
-  var exDuty = Object.keys(excludedNames).filter(function(n){return excludedNames[n] === 'סיים תורנויות';});
-  if(exDuty.length) msg += '\n🏁 סיימו תורנויות ולא שובצו: ' + exDuty.join(', ');
+  // People who finished service/duties are intentionally not reported: they are expected to be off the board
 
   // ── 10. Auto-create next month's skeleton (rolling window) ───────
   // Keeps a skeleton always one month ahead so Itai never needs to bulk-build
