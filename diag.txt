@@ -1,0 +1,58 @@
+mail vars: MAIL_USER MAIL_PASS ADMIN_EMAIL 
+Activated service account credentials for: [github-deploy@matlam-e5288.iam.gserviceaccount.com]
+Updated property [core/project].
+== api
+  role: roles/run.invoker
+etag: BwZiroWTu2g=
+version: 1
+{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}],"etag":"BwZiroWTu2g=","version":1}
+== login
+  role: roles/run.invoker
+etag: BwZiroXeUEw=
+version: 1
+{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}],"etag":"BwZiroXeUEw=","version":1}
+== importdata
+  role: roles/run.invoker
+etag: BwZiroYgIIk=
+version: 1
+{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}],"etag":"BwZiroYgIIk=","version":1}
+== forgotpassword
+  role: roles/run.invoker
+etag: BwZiroZpgDc=
+version: 1
+{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}],"etag":"BwZiroZpgDc=","version":1}
+== exportbackup
+  role: roles/run.invoker
+etag: BwZiroa0H9k=
+version: 1
+{"bindings":[{"members":["allUsers"],"role":"roles/run.invoker"}],"etag":"BwZiroa0H9k=","version":1}
+== probe login
+HTTP/2 400 
+vary: Origin
+content-type: application/json; charset=utf-8
+x-cloud-trace-context: c899e9369b5ea485e6e6cb51dad3a853;o=1
+date: Tue, 15 Dec 2026 16:19:46 GMT
+server: Google Frontend
+content-length: 82
+alt-svc: h3=":443"; ma=2592000,h3-29=":443"; ma=2592000
+
+{"error":{"message":"חסרים פרטי כניסה","status":"INVALID_ARGUMENT"}}== probe preflight
+HTTP/2 204 
+access-control-allow-origin: https://itairosenblum-hash.github.io
+vary: Origin, Access-Control-Request-Headers
+access-control-allow-methods: POST
+access-control-allow-headers: content-type,authorization
+x-cloud-trace-context: b5b8a0d898d0df93a8d435de8b0e11e1;o=1
+date: Tue, 15 Dec 2026 16:19:46 GMT
+content-type: text/html
+server: Google Frontend
+alt-svc: h3=":443"; ma=2592000,h3-29=":443"; ma=2592000
+
+== data diag
+Scores: rows=-1 maxCols=0 hdrAC=null adjRows=0 adjSum=0 rev=1789617357282 by=admin
+Scores_2026: rows=41 maxCols=29 hdrAC="התאמות ידניות" adjRows=10 adjSum=0 rev=1789617357364 by=admin
+Scores_2027: rows=41 maxCols=6 hdrAC=null adjRows=0 adjSum=0 rev=1789617357284 by=admin
+audit adjust entries (last 400): 11; latest: 2026-12-13T11:39:07.417Z ניקוד: -40  || 2026-12-13T11:38:47.967Z ניקוד: -40  || 2026-11-23T07:41:09.048Z ניקוד: +5  || 2026-11-23T07:34:08.236Z ניקוד: +10  || 2026-10-01T08:15:03.256Z ניקוד: +5 
+migrations: ["holidayScores25"]
+== recent errors
+2026-12-15T16:19:46.409597Z	login			400
